@@ -2,11 +2,11 @@ import CoreHaptics
 import Foundation
 import UIKit
 
-/// Drives rhythmic CoreHaptics vibrations synchronized with acoustic speaker pulses.
+/// Drives intense rhythmic CoreHaptics vibrations to physically shake water and dust loose.
 @MainActor
 final class HapticsManager {
     private var engine: CHHapticEngine?
-    private var player: CHHapticPatternPlayer?
+    private var player: CHHapticAdvancedPatternPlayer?
     private var fallbackTimer: Timer?
     private var fallbackGenerator: UIImpactFeedbackGenerator?
     private let supportsHaptics: Bool
@@ -21,6 +21,7 @@ final class HapticsManager {
         do {
             let hapticEngine = try CHHapticEngine()
             hapticEngine.playsHapticsOnly = true
+            hapticEngine.isAutoShutdownEnabled = false
             hapticEngine.stoppedHandler = { [weak self] _ in
                 Task { @MainActor [weak self] in
                     self?.player = nil
@@ -41,42 +42,61 @@ final class HapticsManager {
     func startPulsePattern(pulseRateHz: Double) {
         stop()
 
-        let effectiveRate = pulseRateHz > 0.2 ? min(pulseRateHz, 8.0) : 2.0
-        let interval = 1.0 / effectiveRate
+        if supportsHaptics && engine == nil {
+            prepareEngineIfSupported()
+        }
+
+        // Rapid heavy fallback interval (~11 Hz) if CoreHaptics is unavailable.
+        let fallbackInterval: TimeInterval = 0.09
 
         guard supportsHaptics, let engine else {
-            startFallbackTimer(interval: interval)
+            startFallbackTimer(interval: fallbackInterval)
             return
         }
 
         do {
             try engine.start()
-            let pulseDuration = max(0.08, interval * 0.55)
-            let continuousEvent = CHHapticEvent(
+
+            // Combine a full-power deep continuous rumble with rapid transient thumps
+            // over a 1.0-second loop for maximum physical Taptic Engine excursion.
+            let loopDuration: TimeInterval = 1.0
+            var events: [CHHapticEvent] = []
+
+            let rumble = CHHapticEvent(
                 eventType: .hapticContinuous,
                 parameters: [
-                    CHHapticEventParameter(parameterID: .hapticIntensity, value: 0.95),
-                    CHHapticEventParameter(parameterID: .hapticSharpness, value: 0.72)
+                    CHHapticEventParameter(parameterID: .hapticIntensity, value: 1.0),
+                    CHHapticEventParameter(parameterID: .hapticSharpness, value: 0.30)
                 ],
                 relativeTime: 0,
-                duration: pulseDuration
+                duration: 0.94
             )
-            let transientKick = CHHapticEvent(
-                eventType: .hapticTransient,
-                parameters: [
-                    CHHapticEventParameter(parameterID: .hapticIntensity, value: 1.0),
-                    CHHapticEventParameter(parameterID: .hapticSharpness, value: 0.85)
-                ],
-                relativeTime: 0
-            )
-            let pattern = try CHHapticPattern(events: [transientKick, continuousEvent], parameters: [])
+            events.append(rumble)
+
+            let kickRate = max(8.0, min(14.0, pulseRateHz > 0.5 ? pulseRateHz * 4.0 : 12.0))
+            let step = 1.0 / kickRate
+            var t: TimeInterval = 0.0
+            while t < 0.94 {
+                let kick = CHHapticEvent(
+                    eventType: .hapticTransient,
+                    parameters: [
+                        CHHapticEventParameter(parameterID: .hapticIntensity, value: 1.0),
+                        CHHapticEventParameter(parameterID: .hapticSharpness, value: 0.55)
+                    ],
+                    relativeTime: t
+                )
+                events.append(kick)
+                t += step
+            }
+
+            let pattern = try CHHapticPattern(events: events, parameters: [])
             let advancedPlayer = try engine.makeAdvancedPlayer(with: pattern)
             advancedPlayer.loopEnabled = true
-            advancedPlayer.loopEnd = interval
+            advancedPlayer.loopEnd = loopDuration
             try advancedPlayer.start(atTime: CHHapticTimeImmediate)
             self.player = advancedPlayer
         } catch {
-            startFallbackTimer(interval: interval)
+            startFallbackTimer(interval: fallbackInterval)
         }
     }
 

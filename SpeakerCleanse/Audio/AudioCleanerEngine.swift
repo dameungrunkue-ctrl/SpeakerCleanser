@@ -273,6 +273,7 @@ final class AudioCleanerEngine: ObservableObject {
             try session.setActive(true)
         case .earpiece:
             try session.setCategory(.playAndRecord, mode: .default, options: [])
+            try? session.setAllowHapticsAndSystemSoundsDuringRecording(true)
             try session.setActive(true)
             try session.overrideOutputAudioPort(.none)
         }
