@@ -154,8 +154,8 @@ final class AudioCleanerEngine: ObservableObject {
     private var lastTickDate: Date?
     private let hapticsManager: HapticsManager
 
-    init(hapticsManager: HapticsManager = HapticsManager()) {
-        self.hapticsManager = hapticsManager
+    init(hapticsManager: HapticsManager? = nil) {
+        self.hapticsManager = hapticsManager ?? HapticsManager()
         setupAudioSessionObservers()
         refreshAudioRouteStatus()
         pushConfigToRenderThread()
