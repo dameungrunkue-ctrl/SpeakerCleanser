@@ -112,8 +112,14 @@ final class AudioCleanerEngine: ObservableObject {
     @Published private(set) var activeConfig: SynthesisConfig = CleaningPreset.waterEject.synthesisConfig
     @Published var speakerTarget: SpeakerTarget = .mainSpeaker {
         didSet {
-            if isRunning {
-                try? configureAudioSession()
+            guard oldValue != speakerTarget else { return }
+            let wasRunning = isRunning
+            if wasRunning {
+                stop()
+            }
+            teardownAudioGraph()
+            if wasRunning {
+                start()
             }
         }
     }
@@ -265,9 +271,8 @@ final class AudioCleanerEngine: ObservableObject {
         case .mainSpeaker:
             try session.setCategory(.playback, mode: .default, options: [])
             try session.setActive(true)
-            try session.overrideOutputAudioPort(.speaker)
         case .earpiece:
-            try session.setCategory(.playAndRecord, mode: .voiceChat, options: [.allowBluetoothA2DP])
+            try session.setCategory(.playAndRecord, mode: .default, options: [])
             try session.setActive(true)
             try session.overrideOutputAudioPort(.none)
         }
@@ -275,11 +280,23 @@ final class AudioCleanerEngine: ObservableObject {
         refreshAudioRouteStatus()
     }
 
+    private func teardownAudioGraph() {
+        audioEngine.stop()
+        if let node = sourceNode {
+            audioEngine.detach(node)
+            sourceNode = nil
+        }
+        audioEngine.reset()
+    }
+
     private func startAudioEngineIfNeeded() throws {
         if sourceNode == nil {
             let mainMixer = audioEngine.mainMixerNode
             let outputFormat = audioEngine.outputNode.outputFormat(forBus: 0)
-            let sampleRate = outputFormat.sampleRate > 0 ? outputFormat.sampleRate : 44_100.0
+            let sessionRate = AVAudioSession.sharedInstance().sampleRate
+            let sampleRate = outputFormat.sampleRate > 0
+                ? outputFormat.sampleRate
+                : (sessionRate > 0 ? sessionRate : 48_000.0)
             guard let format = AVAudioFormat(
                 commonFormat: .pcmFormatFloat32,
                 sampleRate: sampleRate,
